@@ -598,6 +598,26 @@
     .range-actions button { min-height: 46px; font-size: 15px; flex: 1 1 auto; }
     .modal.range-modal { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
   }
+
+  /* Collegamento con Airbnb e Booking.com: cose da controllare, e nota nel modulo */
+  .portal-notices { margin: 0 0 16px; border: 1px solid #F5D08A; background: #FFFBEB; border-radius: 14px; padding: 12px 14px; }
+  .portal-notices h2 { margin: 0 0 8px; font-size: 14px; font-weight: 800; color: #7C4A03; }
+  .portal-notice { display: flex; gap: 10px; align-items: flex-start; padding: 9px 0; border-top: 1px solid #F3E2B8; }
+  .portal-notice:first-of-type { border-top: none; padding-top: 0; }
+  .portal-notice .pn-dot { flex: 0 0 auto; width: 9px; height: 9px; border-radius: 50%; background: #D97706; margin-top: 5px; }
+  .portal-notice.danger .pn-dot { background: #DC2626; }
+  .portal-notice .pn-body { flex: 1; min-width: 0; }
+  .portal-notice .pn-title { font-size: 13px; font-weight: 700; color: #5B3A06; font-variant-numeric: tabular-nums; }
+  .portal-notice.danger .pn-title { color: #991B1B; }
+  .portal-notice .pn-text { font-size: 12px; color: #7A5A1E; line-height: 1.45; margin-top: 2px; }
+  .portal-notice .btn-small { flex: 0 0 auto; background: #fff; }
+  .info-box { background: #F0FDFA; border: 1px solid #99E6DA; color: #134E4A; border-radius: 8px; padding: 8px 10px; font-size: 12px; line-height: 1.45; margin-bottom: 12px; }
+  .info-box strong { font-weight: 800; }
+  @media (max-width: 560px) {
+    .portal-notices { border-radius: 14px; padding: 12px; }
+    .portal-notice .pn-title { font-size: 14px; }
+    .portal-notice .pn-text, .info-box { font-size: 13px; }
+  }
   .activation { display: none; position: fixed; inset: 0; z-index: 10000; background: rgba(250,248,244,.86); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); align-items: center; justify-content: center; padding: 20px; box-sizing: border-box; }
   .activation.open { display: flex; }
   .activation-card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 22px; width: 100%; max-width: 380px; box-sizing: border-box; box-shadow: 0 12px 40px rgba(0,0,0,.12); }
@@ -632,6 +652,8 @@
       <button class="btn-primary" id="addBtn">+ Nuova prenotazione</button>
     </div>
   </div>
+
+  <div class="portal-notices" id="portalNotices" hidden></div>
 
   <div class="usd-banner-row">
     <div class="usd-banner">
@@ -850,6 +872,7 @@
   <div class="modal">
     <h3 id="modalTitle">Nuova prenotazione</h3>
     <div class="warn-box" id="warnBox"></div>
+    <div class="info-box" id="portalBox" hidden></div>
     <form id="bookingForm">
       <input type="hidden" id="bookingId" />
       <div class="field">
@@ -2041,7 +2064,63 @@
     return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   }
 
+  // ---------- collegamento con Airbnb e Booking.com ----------
+  // Il PMS comanda: una prenotazione arrivata da un portale si può modificare ed eliminare qui e la
+  // sincronizzazione non la riscrive. Quello che da fuori non si può cambiare viene detto a schermo.
+  const PORTAL_NAMES = { 'airbnb-ics': 'Airbnb', 'booking-ics': 'Booking.com' };
+  function portalOf(b){
+    if (!b) return null;
+    const link = (state.portalLinks || {})[b.id];
+    const tag = link ? link.portal : (b.syncSource || '');
+    if (!PORTAL_NAMES[tag]) return null;
+    return { tag, name: PORTAL_NAMES[tag], other: tag === 'airbnb-ics' ? 'Booking.com' : 'Airbnb', kind: link ? link.kind : 'unknown', start: link ? link.start : '', end: link ? link.end : '' };
+  }
+  function portalRange(a, b){ return fmtDate(a) + ' → ' + fmtDate(b); }
+  function portalNoticeView(n){
+    const P = PORTAL_NAMES[n.portal] || 'il portale', O = n.portal === 'airbnb-ics' ? 'Booking.com' : 'Airbnb';
+    const guest = id => { const b = state.bookings.find(x => x.id === id); return b ? (b.guest || 'senza nome') : 'prenotazione'; };
+    if (n.type === 'overlap') return { danger: true, id: n.a,
+      title: 'Attenzione: due prenotazioni si sovrappongono',
+      text: guest(n.a) + ' (' + portalRange(n.aStart, n.aEnd) + ') e ' + guest(n.b) + ' (' + portalRange(n.bStart, n.bEnd) + '). Controlla subito per evitare un doppio booking.' };
+    if (n.type === 'deleted' && n.kind === 'block') return {
+      title: 'Blocco tolto dal PMS ma ancora presente su ' + P + ': ' + portalRange(n.start, n.end),
+      text: 'Nel PMS le date sono libere e su ' + O + ' si riaprono. Su ' + P + ' restano chiuse finché non togli il blocco su ' + P + ': da qui non si può.' };
+    if (n.type === 'deleted') return {
+      title: 'Tolta dal PMS ma ancora attiva su ' + P + ': ' + portalRange(n.start, n.end),
+      text: 'Per evitare una doppia prenotazione le date restano chiuse anche su ' + O + '. Se è davvero annullata, cancellala su ' + P + ': da qui non si può. Appena ' + P + ' la toglie, le date si riaprono da sole.' };
+    if (n.type === 'moved') return { id: n.bookingId,
+      title: 'Date diverse fra PMS e ' + P + ': ' + guest(n.bookingId),
+      text: 'Nel PMS: ' + portalRange(n.pmsStart, n.pmsEnd) + '. Su ' + P + ': ' + portalRange(n.start, n.end) + '. La tua modifica resta nel PMS; su ' + P + ' le date si cambiano solo da ' + P + '.' + (n.keptClosed ? ' Intanto restano chiuse sia le une sia le altre.' : '') };
+    if (n.type === 'orphan') return { id: n.bookingId,
+      title: 'Segnata ' + P + ' ma su ' + P + ' non risulta: ' + guest(n.bookingId) + ', ' + portalRange(n.start, n.end),
+      text: 'Le date restano chiuse. Se su ' + P + ' è stata annullata, eliminala dal PMS per riaprirle.' };
+    if (n.type === 'stale') return {
+      title: 'Il calendario di ' + P + ' non viene letto da più di 3 ore',
+      text: 'Le date già chiuse restano chiuse, ma le prenotazioni nuove di ' + P + ' potrebbero non comparire. Se continua, avvisa chi segue il PMS.' };
+    return null;
+  }
+  function renderPortalNotices(){
+    const el = document.getElementById('portalNotices');
+    if (!el) return;
+    const items = (Array.isArray(state.portalNotices) ? state.portalNotices : []).map(portalNoticeView).filter(Boolean);
+    items.sort((a, b) => (b.danger ? 1 : 0) - (a.danger ? 1 : 0));
+    el.hidden = items.length === 0;
+    if (!items.length) { el.innerHTML = ''; return; }
+    el.innerHTML = '<h2>Da controllare · Airbnb e Booking.com</h2>' + items.map(v =>
+      '<div class="portal-notice' + (v.danger ? ' danger' : '') + '"><span class="pn-dot" aria-hidden="true"></span><div class="pn-body"><div class="pn-title">' + escapeHtml(v.title) + '</div><div class="pn-text">' + escapeHtml(v.text) + '</div></div>' +
+      (v.id && state.bookings.some(b => b.id === v.id) ? '<button type="button" class="btn-small" data-notice-open="' + escapeHtml(v.id) + '">Apri</button>' : '') + '</div>').join('');
+    el.querySelectorAll('[data-notice-open]').forEach(b => b.addEventListener('click', () => openModal(b.getAttribute('data-notice-open'))));
+  }
+  // Salva o elimina una voce arrivata da un portale e poi rilegge i dati, così gli avvisi sono subito aggiornati.
+  function postThenRefresh(action, payload){
+    if (!backendEnabled()) return;
+    callBackend(action, payload)
+      .then(r => { if (r && r.error === 'unauthorized') { requireActivation(); return; } return refreshFromBackend(); })
+      .catch(() => { console.warn('Sincronizzazione col server non riuscita: ' + action); });
+  }
+
   function renderAll(){
+    renderPortalNotices();
     renderUsdBanner();
     renderStats();
     renderCalendar();
@@ -2305,6 +2384,14 @@
     cleaningDateEl.dataset.auto = 'true';
     warnBox.classList.remove('show');
     document.getElementById('deleteBtn').style.display = id ? 'inline-block' : 'none';
+    const portalBox = document.getElementById('portalBox');
+    const origin = id ? portalOf(state.bookings.find(x => x.id === id)) : null;
+    portalBox.hidden = !origin;
+    if (origin) {
+      portalBox.innerHTML = origin.kind === 'block'
+        ? '<strong>Blocco arrivato da ' + origin.name + '.</strong> Puoi modificarlo o eliminarlo qui: la tua modifica resta nel PMS e la sincronizzazione non la cambia. Su ' + origin.name + ' il blocco resta finché non lo togli su ' + origin.name + ': da qui non si può.'
+        : '<strong>Arrivata da ' + origin.name + '.</strong> Puoi modificarla o eliminarla qui: la tua modifica resta nel PMS e la sincronizzazione non la cambia. Le date vere e la cancellazione si fanno però solo su ' + origin.name + ': da qui non si può. Finché su ' + origin.name + ' è attiva, le sue date restano chiuse anche su ' + origin.other + '.';
+    }
     if (id) {
       const b = state.bookings.find(x => x.id === id);
       document.getElementById('modalTitle').textContent = 'Modifica prenotazione';
@@ -2353,10 +2440,15 @@
 
   document.getElementById('deleteBtn').addEventListener('click', () => {
     const id = document.getElementById('bookingId').value;
-    if (id && confirm('Eliminare questa prenotazione?')) {
+    const origin = portalOf(state.bookings.find(b => b.id === id));
+    const question = !origin ? 'Eliminare questa prenotazione?'
+      : origin.kind === 'block'
+        ? 'Eliminare dal PMS questo blocco arrivato da ' + origin.name + '?\n\nNel PMS non tornerà più. Su ' + origin.name + ' resta finché non lo togli su ' + origin.name + '.'
+        : 'Eliminare dal PMS questa prenotazione arrivata da ' + origin.name + '?\n\nNel PMS non tornerà più. Su ' + origin.name + ' resta attiva finché non la cancelli su ' + origin.name + ': fino ad allora le sue date restano chiuse anche su ' + origin.other + ', per evitare una doppia prenotazione.';
+    if (id && confirm(question)) {
       state.bookings = state.bookings.filter(b => b.id !== id);
       save();
-      postToBackend('deleteBooking', { id });
+      if (origin) postThenRefresh('deleteBooking', { id }); else postToBackend('deleteBooking', { id });
       renderAll();
       closeModal();
     }
@@ -2382,6 +2474,14 @@
       overlay.querySelector('.modal').scrollTop = 0; // l'avviso è in cima al modulo: portalo in vista
       return;
     }
+    const ghost = (Array.isArray(state.portalNotices) ? state.portalNotices : []).find(n => n.type === 'deleted' && n.keptClosed && n.start < checkout && n.end > checkin && !(n.start === checkin && n.end === checkout));
+    if (ghost) {
+      const P = PORTAL_NAMES[ghost.portal] || 'un portale';
+      warnBox.textContent = `Attenzione: su ${P} c'è ancora una prenotazione attiva dal ${fmtDate(ghost.start)} al ${fmtDate(ghost.end)} che hai tolto dal PMS. Cancellala prima su ${P}, altrimenti è un doppio booking.`;
+      warnBox.classList.add('show');
+      overlay.querySelector('.modal').scrollTop = 0;
+      return;
+    }
     const existingIdx = state.bookings.findIndex(b => b.id === id);
     const booking = {
       id, checkin, checkout,
@@ -2401,7 +2501,7 @@
     if (existingIdx >= 0) state.bookings[existingIdx] = booking;
     else state.bookings.push(booking);
     save();
-    postToBackend('saveBooking', { booking });
+    if (portalOf(booking)) postThenRefresh('saveBooking', { booking }); else postToBackend('saveBooking', { booking });
     renderAll();
     closeModal();
   });
